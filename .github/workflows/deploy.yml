@@ -1,0 +1,55 @@
+name: Deploy Invest Hub to Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+          package-manager-cache: false
+      - run: npm install -g wrangler@4
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN 未配置，跳过 CI 自动部署（使用本地 wrangler deploy）"
+            exit 0
+          fi
+          wrangler deploy
+
+      - name: Smoke test
+        if: success()
+        run: |
+          set -e
+          BASE="https://invest.yygq.me"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/")
+          echo "GET / -> $code"
+          test "$code" = "200"
+
+          for p in etf-flow rotation earl economy etf-lsi; do
+            loc=$(curl -sS -D - -o /dev/null "$BASE/$p" | awk 'BEGIN{IGNORECASE=1}/^location:/{print $2}' | tr -d '\r')
+            c301=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/$p")
+            c200=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/$p/")
+            echo "GET /$p -> $c301 (Location: $loc) | GET /$p/ -> $c200"
+            test "$c301" = "301"
+            test "$loc" = "/$p/"
+            test "$c200" = "200"
+          done
+
+          anc_code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/earl/anchor_v2.html")
+          anc_loc=$(curl -sS -D - -o /dev/null "$BASE/earl/anchor_v2.html" | awk 'BEGIN{IGNORECASE=1}/^location:/{print $2}' | tr -d '\r')
+          echo "GET /earl/anchor_v2.html -> $anc_code (Location: $anc_loc)"
+          test "$anc_code" = "308"
+          test "$anc_loc" = "/earl/anchor_v2"
+          anc200=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/earl/anchor_v2")
+          echo "GET /earl/anchor_v2 -> $anc200"
+          test "$anc200" = "200"
