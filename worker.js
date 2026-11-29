@@ -1,4 +1,10 @@
-// invest-hub — Unified Aggregation Hub & Path Reverse Proxy for invest.yygq.me
+// invest-hub — Unified Aggregation Hub, Subpath Reverse Proxy,
+// Cron Dispatcher & Live Freshness Monitor for invest.yygq.me
+
+const GH_OWNER = "jameszzzqaq";
+const BJ_OFFSET_MS = 8 * 3600 * 1000;
+const HOUR_MS = 3600 * 1000;
+const MINUTE_MS = 60 * 1000;
 
 const ROUTES = {
   "etf-flow": "https://national-team-etf-flow.pages.dev",
@@ -6,6 +12,44 @@ const ROUTES = {
   "earl":     "https://earl-etf-dashboard.pages.dev",
   "economy":  "https://us-world-economy-dashboard.pages.dev",
   "etf-lsi":  "https://etf-lsi-6df.pages.dev",
+};
+
+const DASHBOARD_META = {
+  "etf-flow": {
+    name: "国家队 ETF 资金流",
+    schedule: "工作日 23:00",
+    mode: "weekday",
+    bjHour: 23,
+    bjMin: 0,
+  },
+  "rotation": {
+    name: "科技红利轮动监控",
+    schedule: "每日 00:00",
+    mode: "daily",
+    bjHour: 0,
+    bjMin: 0,
+  },
+  "earl": {
+    name: "EarlETF 图表周刊",
+    schedule: "每日 18:30",
+    mode: "daily",
+    bjHour: 18,
+    bjMin: 30,
+  },
+  "economy": {
+    name: "美股 / 世界经济温度计",
+    schedule: "每日 06:30",
+    mode: "daily",
+    bjHour: 6,
+    bjMin: 30,
+  },
+  "etf-lsi": {
+    name: "ETF 持仓背离 + 宏观 LSI",
+    schedule: "工作日 21:17",
+    mode: "weekday",
+    bjHour: 21,
+    bjMin: 17,
+  },
 };
 
 const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
@@ -64,6 +108,10 @@ const HUB_HTML = `<!DOCTYPE html>
       --muted: #94a3b8;
       --accent: #38bdf8;
       --accent-2: #34d399;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --stale: #f87171;
+      --unknown: #64748b;
       --topbar-h: 52px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -124,6 +172,9 @@ const HUB_HTML = `<!DOCTYPE html>
     .tabs::-webkit-scrollbar { display: none; }
     .tab-btn {
       appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       border: 1px solid transparent;
       background: transparent;
       color: var(--muted);
@@ -143,6 +194,21 @@ const HUB_HTML = `<!DOCTYPE html>
       color: #0b1120;
       background: linear-gradient(135deg, #38bdf8, #34d399);
       font-weight: 600;
+    }
+    .tab-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--unknown);
+      flex-shrink: 0;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .tab-dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(52, 211, 153, 0.7); }
+    .tab-dot.warn { background: var(--warn); box-shadow: 0 0 6px rgba(251, 191, 36, 0.7); }
+    .tab-dot.stale { background: var(--stale); box-shadow: 0 0 6px rgba(248, 113, 113, 0.7); }
+    .tab-btn.active .tab-dot {
+      border: 1px solid rgba(11, 17, 32, 0.45);
+      box-shadow: none;
     }
     .top-actions {
       display: flex;
@@ -211,6 +277,12 @@ const HUB_HTML = `<!DOCTYPE html>
       font-size: 14px;
       line-height: 1.5;
     }
+    .hero-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
     .pill {
       display: inline-flex;
       align-items: center;
@@ -223,13 +295,31 @@ const HUB_HTML = `<!DOCTYPE html>
       border-radius: 999px;
       white-space: nowrap;
     }
+    .pill-btn {
+      cursor: pointer;
+      color: #e2e8f0;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid var(--border);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .pill-btn:hover {
+      border-color: var(--border-hover);
+      background: #273549;
+    }
+    .pill-btn:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
     .pill-dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: var(--accent-2);
-      box-shadow: 0 0 8px var(--accent-2);
+      background: var(--unknown);
     }
+    .pill-dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .pill-dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+    .pill-dot.stale { background: var(--stale); box-shadow: 0 0 8px var(--stale); }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -283,12 +373,57 @@ const HUB_HTML = `<!DOCTYPE html>
       line-height: 1.6;
       flex: 1;
     }
-    .card-meta {
+    .freshness-box {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 9px 11px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.12);
       font-size: 12px;
+    }
+    .freshness-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .status-chip.ok { color: #6ee7b7; }
+    .status-chip.warn { color: #fde68a; }
+    .status-chip.stale { color: #fca5a5; }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--unknown);
+      flex-shrink: 0;
+    }
+    .status-chip.ok .status-dot { background: var(--ok); box-shadow: 0 0 8px rgba(52, 211, 153, 0.65); }
+    .status-chip.warn .status-dot { background: var(--warn); box-shadow: 0 0 8px rgba(251, 191, 36, 0.65); }
+    .status-chip.stale .status-dot { background: var(--stale); box-shadow: 0 0 8px rgba(248, 113, 113, 0.65); }
+    .freshness-age {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .freshness-sub {
       color: var(--muted);
       display: flex;
       align-items: center;
-      gap: 6px;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
     }
     .card-actions {
       display: flex;
@@ -406,11 +541,11 @@ const HUB_HTML = `<!DOCTYPE html>
       </a>
       <nav class="tabs" id="tabBar" aria-label="看板切换">
         <button class="tab-btn active" data-tab="overview">总览</button>
-        <button class="tab-btn" data-tab="etf-flow">国家队 ETF</button>
-        <button class="tab-btn" data-tab="rotation">科技红轮动</button>
-        <button class="tab-btn" data-tab="earl">EarlETF</button>
-        <button class="tab-btn" data-tab="economy">美股与世界经济</button>
-        <button class="tab-btn" data-tab="etf-lsi">ETF + LSI</button>
+        <button class="tab-btn" data-tab="etf-flow"><span class="tab-dot" data-dot="etf-flow"></span>国家队 ETF</button>
+        <button class="tab-btn" data-tab="rotation"><span class="tab-dot" data-dot="rotation"></span>科技红轮动</button>
+        <button class="tab-btn" data-tab="earl"><span class="tab-dot" data-dot="earl"></span>EarlETF</button>
+        <button class="tab-btn" data-tab="economy"><span class="tab-dot" data-dot="economy"></span>美股与世界经济</button>
+        <button class="tab-btn" data-tab="etf-lsi"><span class="tab-dot" data-dot="etf-lsi"></span>ETF + LSI</button>
       </nav>
       <div class="top-actions hidden" id="topActions">
         <button class="icon-btn" id="reloadBtn" title="刷新当前看板">↻ <span class="lbl">刷新</span></button>
@@ -426,11 +561,14 @@ const HUB_HTML = `<!DOCTYPE html>
               <h1>投资监测看板中心</h1>
               <p>A 股宽基资金流、风格轮动、市场温度计、全球宏观与美联储流动性压力 —— 单域名一站式监测与 AI 数据入口。</p>
             </div>
-            <div class="pill"><span class="pill-dot"></span>统一托管于 invest.yygq.me</div>
+            <div class="hero-pills">
+              <div class="pill" id="overallStatusPill"><span class="pill-dot" id="overallDot"></span><span id="overallText">正在检测数据新鲜度…</span></div>
+              <button class="pill pill-btn" id="refreshStatusBtn" type="button">↻ 刷新状态</button>
+            </div>
           </div>
 
           <div class="grid">
-            <article class="card">
+            <article class="card" data-card="etf-flow">
               <div class="card-head">
                 <div>
                   <div class="card-title">国家队 ETF 资金流</div>
@@ -439,7 +577,13 @@ const HUB_HTML = `<!DOCTYPE html>
                 <span class="badge">A股 · 资金面</span>
               </div>
               <p class="card-desc">中央汇金 / 国家队核心宽基 ETF 每日份额变化与净买入卖出估算报表，追踪护盘与减持节奏。</p>
-              <div class="card-meta">🕒 更新频率：工作日 23:00（北京时间）</div>
+              <div class="freshness-box" data-status="etf-flow">
+                <div class="freshness-top">
+                  <span class="status-chip"><span class="status-dot"></span>检测中…</span>
+                  <span class="freshness-age">--</span>
+                </div>
+                <div class="freshness-sub"><span>更新：--</span><span>计划：工作日 23:00</span></div>
+              </div>
               <div class="card-actions">
                 <button class="btn btn-primary" onclick="switchTab('etf-flow')">打开看板</button>
                 <a class="btn" href="/etf-flow/" target="_blank" rel="noopener">新窗口 ↗</a>
@@ -447,7 +591,7 @@ const HUB_HTML = `<!DOCTYPE html>
               </div>
             </article>
 
-            <article class="card">
+            <article class="card" data-card="rotation">
               <div class="card-head">
                 <div>
                   <div class="card-title">科技红利轮动监控</div>
@@ -456,14 +600,20 @@ const HUB_HTML = `<!DOCTYPE html>
                 <span class="badge">A股 · 风格轮动</span>
               </div>
               <p class="card-desc">创业板指（399006）vs 中证红利低波（H30269）相对强弱比值、阈值信号与历史回测跟踪。</p>
-              <div class="card-meta">🕒 更新频率：每日 00:00 + 工作日收盘看门狗</div>
+              <div class="freshness-box" data-status="rotation">
+                <div class="freshness-top">
+                  <span class="status-chip"><span class="status-dot"></span>检测中…</span>
+                  <span class="freshness-age">--</span>
+                </div>
+                <div class="freshness-sub"><span>更新：--</span><span>计划：每日 00:00</span></div>
+              </div>
               <div class="card-actions">
                 <button class="btn btn-primary" onclick="switchTab('rotation')">打开看板</button>
                 <a class="btn" href="/rotation/" target="_blank" rel="noopener">新窗口 ↗</a>
               </div>
             </article>
 
-            <article class="card">
+            <article class="card" data-card="earl">
               <div class="card-head">
                 <div>
                   <div class="card-title">EarlETF 图表周刊</div>
@@ -472,7 +622,13 @@ const HUB_HTML = `<!DOCTYPE html>
                 <span class="badge">A股 · 20 指标</span>
               </div>
               <p class="card-desc">20 项 A 股估值分位、股债性价比、成交集中度与两融维持担保比例综合看板，内置「五年之锚 v2」独立页。</p>
-              <div class="card-meta">🕒 更新频率：每日 18:30（北京时间）</div>
+              <div class="freshness-box" data-status="earl">
+                <div class="freshness-top">
+                  <span class="status-chip"><span class="status-dot"></span>检测中…</span>
+                  <span class="freshness-age">--</span>
+                </div>
+                <div class="freshness-sub"><span>更新：--</span><span>计划：每日 18:30</span></div>
+              </div>
               <div class="card-actions">
                 <button class="btn btn-primary" onclick="switchTab('earl')">打开看板</button>
                 <a class="btn" href="/earl/anchor_v2" target="_blank" rel="noopener">五年之锚 v2 ↗</a>
@@ -481,7 +637,7 @@ const HUB_HTML = `<!DOCTYPE html>
               </div>
             </article>
 
-            <article class="card">
+            <article class="card" data-card="economy">
               <div class="card-head">
                 <div>
                   <div class="card-title">美股 / 世界经济温度计</div>
@@ -490,7 +646,13 @@ const HUB_HTML = `<!DOCTYPE html>
                 <span class="badge">全球 · 28 面板</span>
               </div>
               <p class="card-desc">覆盖美国 GDP、就业、通胀、国债收益率曲线、信用利差、CAPE 与跨市场资产的 28 面板宏观温度计。</p>
-              <div class="card-meta">🕒 更新频率：每日 06:30（北京时间，美股收盘后）</div>
+              <div class="freshness-box" data-status="economy">
+                <div class="freshness-top">
+                  <span class="status-chip"><span class="status-dot"></span>检测中…</span>
+                  <span class="freshness-age">--</span>
+                </div>
+                <div class="freshness-sub"><span>更新：--</span><span>计划：每日 06:30</span></div>
+              </div>
               <div class="card-actions">
                 <button class="btn btn-primary" onclick="switchTab('economy')">打开看板</button>
                 <a class="btn" href="/economy/" target="_blank" rel="noopener">新窗口 ↗</a>
@@ -498,7 +660,7 @@ const HUB_HTML = `<!DOCTYPE html>
               </div>
             </article>
 
-            <article class="card">
+            <article class="card" data-card="etf-lsi">
               <div class="card-head">
                 <div>
                   <div class="card-title">ETF 持仓背离 + 宏观 LSI</div>
@@ -507,7 +669,13 @@ const HUB_HTML = `<!DOCTYPE html>
                 <span class="badge">跨市场 · 流动性</span>
               </div>
               <p class="card-desc">沪深300 / 创业板 / 红利低波三大 ETF 持仓背离监测、美联储流动性压力指数（LSI）与境内资金面/宽度/估值六件套。</p>
-              <div class="card-meta">🕒 更新频率：工作日 21:17（北京时间）</div>
+              <div class="freshness-box" data-status="etf-lsi">
+                <div class="freshness-top">
+                  <span class="status-chip"><span class="status-dot"></span>检测中…</span>
+                  <span class="freshness-age">--</span>
+                </div>
+                <div class="freshness-sub"><span>更新：--</span><span>计划：工作日 21:17</span></div>
+              </div>
               <div class="card-actions">
                 <button class="btn btn-primary" onclick="switchTab('etf-lsi')">打开看板</button>
                 <a class="btn" href="/etf-lsi/" target="_blank" rel="noopener">新窗口 ↗</a>
@@ -517,7 +685,7 @@ const HUB_HTML = `<!DOCTYPE html>
           </div>
 
           <footer class="footer">
-            <div>移动端可点击浏览器「添加到主屏幕」作为 PWA 使用 · 共享数据代理：<code>stock-api.yygq.me</code></div>
+            <div>Cloudflare Worker Cron 精准调度 · 状态接口 <a href="/_status.json" target="_blank" rel="noopener">/_status.json</a> · 共享数据代理：<code>stock-api.yygq.me</code></div>
             <div>
               源码：<a href="https://github.com/jameszzzqaq/invest-hub" target="_blank" rel="noopener">jameszzzqaq/invest-hub</a> ·
               致谢上游 <a href="https://github.com/wj624" target="_blank" rel="noopener">wj624</a> /
@@ -542,6 +710,13 @@ const HUB_HTML = `<!DOCTYPE html>
       "etf-lsi":  { url: "/etf-lsi/",  title: "ETF 持仓背离 + 宏观 LSI" }
     };
 
+    const STATUS_LABELS = {
+      ok: "数据正常",
+      warn: "轻微延迟",
+      stale: "已过期",
+      unknown: "状态未知"
+    };
+
     const frames = {};
     let currentTab = "overview";
     const overviewPane = document.getElementById("overviewPane");
@@ -549,6 +724,9 @@ const HUB_HTML = `<!DOCTYPE html>
     const topActions = document.getElementById("topActions");
     const openNewBtn = document.getElementById("openNewBtn");
     const reloadBtn = document.getElementById("reloadBtn");
+    const refreshStatusBtn = document.getElementById("refreshStatusBtn");
+    const overallDot = document.getElementById("overallDot");
+    const overallText = document.getElementById("overallText");
     const toastEl = document.getElementById("toast");
     let toastTimer = null;
 
@@ -557,6 +735,81 @@ const HUB_HTML = `<!DOCTYPE html>
       toastEl.classList.add("show");
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000);
+    }
+
+    function formatAge(hours) {
+      if (typeof hours !== "number" || !isFinite(hours)) return "--";
+      if (hours < 1) return Math.max(1, Math.round(hours * 60)) + " 分钟前";
+      if (hours < 48) return hours.toFixed(1).replace(/\\.0$/, "") + " 小时前";
+      const days = Math.floor(hours / 24);
+      const rem = Math.round(hours - days * 24);
+      return rem > 0 ? days + " 天 " + rem + " 小时前" : days + " 天前";
+    }
+
+    function renderFreshness(data) {
+      const dashes = (data && data.dashboards) || {};
+      let okCount = 0;
+      let warnCount = 0;
+      let staleCount = 0;
+      const keys = Object.keys(TABS);
+
+      for (const key of keys) {
+        const info = dashes[key] || { status: "unknown" };
+        const st = ["ok", "warn", "stale", "unknown"].includes(info.status) ? info.status : "unknown";
+        if (st === "ok") okCount++;
+        else if (st === "warn") warnCount++;
+        else if (st === "stale") staleCount++;
+
+        const dot = document.querySelector('[data-dot="' + key + '"]');
+        if (dot) {
+          dot.className = "tab-dot " + st;
+          const tip = STATUS_LABELS[st] + (info.updated ? " · 更新于 " + info.updated + " (BJ)" : "");
+          dot.title = tip;
+          if (dot.parentElement) dot.parentElement.title = tip;
+        }
+
+        const box = document.querySelector('[data-status="' + key + '"]');
+        if (box) {
+          const updatedStr = info.updated ? info.updated + " (BJ)" : "未知";
+          const asofStr = info.asof ? " · 行情日 " + info.asof : "";
+          const ageStr = formatAge(info.age_hours);
+          const schedStr = info.schedule || "--";
+          box.innerHTML =
+            '<div class="freshness-top">' +
+              '<span class="status-chip ' + st + '"><span class="status-dot"></span>' + STATUS_LABELS[st] + '</span>' +
+              '<span class="freshness-age">' + ageStr + '</span>' +
+            '</div>' +
+            '<div class="freshness-sub">' +
+              '<span>更新：' + updatedStr + asofStr + '</span>' +
+              '<span>计划：' + schedStr + '</span>' +
+            '</div>';
+        }
+      }
+
+      const overallState = staleCount > 0 ? "stale" : (warnCount > 0 ? "warn" : (okCount === keys.length ? "ok" : "warn"));
+      overallDot.className = "pill-dot " + overallState;
+      const checked = (data && data.checked_at) ? " · " + data.checked_at.slice(11, 16) + " BJ" : "";
+      overallText.textContent = okCount + "/" + keys.length + " 看板正常" + checked;
+    }
+
+    async function loadStatus(nocache = false) {
+      refreshStatusBtn.disabled = true;
+      const prevLabel = refreshStatusBtn.textContent;
+      refreshStatusBtn.textContent = "检测中…";
+      try {
+        const url = nocache ? "/_status.json?nocache=1&t=" + Date.now() : "/_status.json";
+        const resp = await fetch(url, { cache: nocache ? "no-store" : "default" });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const data = await resp.json();
+        renderFreshness(data);
+        if (nocache) showToast("状态已刷新");
+      } catch (e) {
+        overallDot.className = "pill-dot unknown";
+        overallText.textContent = "状态检测暂不可用";
+      } finally {
+        refreshStatusBtn.disabled = false;
+        refreshStatusBtn.textContent = prevLabel;
+      }
     }
 
     function switchTab(id, updateHash = true) {
@@ -612,6 +865,8 @@ const HUB_HTML = `<!DOCTYPE html>
       if (el) el.src = TABS[currentTab].url;
     });
 
+    refreshStatusBtn.addEventListener("click", () => loadStatus(true));
+
     document.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const text = btn.getAttribute("data-copy");
@@ -645,9 +900,292 @@ const HUB_HTML = `<!DOCTYPE html>
 
     window.addEventListener("hashchange", syncFromHash);
     syncFromHash();
+    loadStatus(false);
   </script>
 </body>
 </html>`;
+
+// ── Time & Freshness Helpers ────────────────────────────────────────────────
+
+function formatBjTimestamp(ms) {
+  const d = new Date(ms + BJ_OFFSET_MS);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+function parseBjTimestamp(raw) {
+  if (!raw) return null;
+  const m = String(raw).trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s] = m;
+  const utcMs = Date.UTC(+y, +mo - 1, +d, +h, +mi, +(s || 0)) - BJ_OFFSET_MS;
+  if (!Number.isFinite(utcMs)) return null;
+  return {
+    ms: utcMs,
+    formatted: `${y}-${mo}-${d} ${h}:${mi}`,
+  };
+}
+
+// Find the N most recent past weekday (Mon-Fri Beijing time) scheduled run timestamps <= nowMs
+function recentWeekdaySlotsMs(nowMs, bjHour, bjMin, count = 2) {
+  const bjNow = new Date(nowMs + BJ_OFFSET_MS);
+  const y = bjNow.getUTCFullYear();
+  const mo = bjNow.getUTCMonth();
+  const d = bjNow.getUTCDate();
+  const slots = [];
+
+  for (let offset = 0; offset <= 14 && slots.length < count; offset++) {
+    const slotMs = Date.UTC(y, mo, d - offset, bjHour, bjMin, 0) - BJ_OFFSET_MS;
+    if (slotMs > nowMs) continue;
+    const bjDay = new Date(slotMs + BJ_OFFSET_MS).getUTCDay(); // 0=Sun .. 6=Sat
+    if (bjDay >= 1 && bjDay <= 5) {
+      slots.push(slotMs);
+    }
+  }
+  return slots;
+}
+
+function evaluateFreshness(meta, updatedMs, nowMs) {
+  if (updatedMs == null) {
+    return { age_hours: null, status: "unknown" };
+  }
+  const ageHours = Math.max(0, +((nowMs - updatedMs) / HOUR_MS).toFixed(2));
+
+  if (meta.mode === "daily") {
+    const status = ageHours <= 26 ? "ok" : (ageHours <= 36 ? "warn" : "stale");
+    return { age_hours: ageHours, status };
+  }
+
+  // Weekday-only schedule (Mon-Fri Beijing time):
+  // Compare against the most recent past scheduled weekday run slot (and previous slot for grace window).
+  const [lastSlotMs, prevSlotMs] = recentWeekdaySlotsMs(nowMs, meta.bjHour, meta.bjMin, 2);
+  const earlyToleranceMs = 30 * MINUTE_MS;
+
+  if (lastSlotMs == null) {
+    return { age_hours: ageHours, status: "unknown" };
+  }
+
+  // Updated at or after the most recent scheduled weekday slot -> fresh (stays "ok" all weekend!)
+  if (updatedMs >= lastSlotMs - earlyToleranceMs) {
+    return { age_hours: ageHours, status: "ok", expected_slot: formatBjTimestamp(lastSlotMs) };
+  }
+
+  const hoursSinceLastSlot = (nowMs - lastSlotMs) / HOUR_MS;
+  const metPrevSlot = prevSlotMs == null || updatedMs >= prevSlotMs - earlyToleranceMs;
+
+  // Within 2h grace window after the latest expected slot (while workflow runs),
+  // keep "ok" as long as the previous weekday slot wasn't already missed.
+  if (hoursSinceLastSlot <= 2 && metPrevSlot) {
+    return { age_hours: ageHours, status: "ok", expected_slot: formatBjTimestamp(lastSlotMs) };
+  }
+
+  const overdueFromMs = metPrevSlot ? lastSlotMs : prevSlotMs;
+  const overdueHours = (nowMs - overdueFromMs) / HOUR_MS;
+  const status = overdueHours <= 14 ? "warn" : "stale";
+  return { age_hours: ageHours, status, expected_slot: formatBjTimestamp(lastSlotMs) };
+}
+
+async function fetchTextWithTimeout(url, timeoutMs = 8000, bypassCache = false) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const opts = {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "invest-hub-status/1.0" },
+    };
+    if (bypassCache) opts.cache = "no-store";
+    const resp = await fetch(url, opts);
+    const contentType = resp.headers.get("content-type") || "";
+    const text = await resp.text();
+    return { ok: resp.ok, status: resp.status, contentType, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function probeVersionTxt(origin, bypassCache) {
+  const res = await fetchTextWithTimeout(`${origin}/version.txt`, 8000, bypassCache);
+  if (!res.ok) return { parsed: null, htmlFallbackText: null };
+  // Guard against Cloudflare Pages SPA fallback returning index.html with HTTP 200
+  if (/text\/html/i.test(res.contentType) || /<!doctype html|<html\b/i.test(res.text.slice(0, 200))) {
+    return { parsed: null, htmlFallbackText: res.text };
+  }
+  const firstLine = res.text.trim().split(/\r?\n/)[0].trim();
+  const parsed = parseBjTimestamp(firstLine);
+  return { parsed, htmlFallbackText: null };
+}
+
+async function probeLatestJson(origin, bypassCache) {
+  const res = await fetchTextWithTimeout(`${origin}/latest.json`, 8000, bypassCache);
+  if (!res.ok || /text\/html/i.test(res.contentType)) return null;
+  try {
+    const j = JSON.parse(res.text);
+    const parsed = parseBjTimestamp(j.updated || j.generated);
+    const asof = typeof j.asof === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.asof) ? j.asof : null;
+    return { parsed, asof };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function probeDashboardStatus(key, nowMs, bypassCache) {
+  const meta = DASHBOARD_META[key];
+  const origin = ROUTES[key];
+  let parsed = null;
+  let asof = null;
+  let source = null;
+  let error = null;
+
+  try {
+    if (key === "etf-flow") {
+      const r = await probeLatestJson(origin, bypassCache);
+      if (r && r.parsed) {
+        parsed = r.parsed;
+        asof = r.asof;
+        source = "/latest.json";
+      }
+    } else if (key === "rotation") {
+      const v = await probeVersionTxt(origin, bypassCache);
+      if (v.parsed) {
+        parsed = v.parsed;
+        source = "/version.txt";
+      } else {
+        // Fallback: extract "更新于 YYYY-MM-DD HH:MM" from HTML (reuse SPA fallback response if already fetched)
+        const html = v.htmlFallbackText || (await fetchTextWithTimeout(`${origin}/`, 10000, bypassCache)).text;
+        const m = html && html.match(/更新于\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})/);
+        if (m) {
+          parsed = parseBjTimestamp(m[1]);
+          source = "/ (html)";
+        }
+      }
+    } else if (key === "earl" || key === "economy") {
+      const v = await probeVersionTxt(origin, bypassCache);
+      if (v.parsed) {
+        parsed = v.parsed;
+        source = "/version.txt";
+      } else {
+        const r = await probeLatestJson(origin, bypassCache);
+        if (r && r.parsed) {
+          parsed = r.parsed;
+          asof = r.asof;
+          source = "/latest.json";
+        }
+      }
+    } else if (key === "etf-lsi") {
+      const res = await fetchTextWithTimeout(`${origin}/llms.txt`, 8000, bypassCache);
+      if (res.ok && !/text\/html/i.test(res.contentType)) {
+        const head = res.text.slice(0, 1200);
+        const mUpd = head.match(/看板数据生成时间[：:]\s*\*{0,2}(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\*{0,2}/);
+        const mAsof = head.match(/最新行情日[：:]\s*\*{0,2}(\d{4}-\d{2}-\d{2})\*{0,2}/);
+        if (mUpd) {
+          parsed = parseBjTimestamp(mUpd[1]);
+          source = "/llms.txt";
+        }
+        if (mAsof) asof = mAsof[1];
+      }
+    }
+  } catch (e) {
+    error = String((e && e.message) || e);
+  }
+
+  const evalRes = evaluateFreshness(meta, parsed ? parsed.ms : null, nowMs);
+  const entry = {
+    name: meta.name,
+    schedule: meta.schedule,
+    mode: meta.mode,
+    updated: parsed ? parsed.formatted : null,
+    asof: asof || null,
+    age_hours: evalRes.age_hours,
+    status: evalRes.status,
+    source: source || null,
+  };
+  if (evalRes.expected_slot) entry.expected_slot = evalRes.expected_slot;
+  if (error) entry.error = error;
+  return entry;
+}
+
+async function handleStatus(request) {
+  const url = new URL(request.url);
+  const bypassCache = url.searchParams.get("nocache") === "1";
+  const nowMs = Date.now();
+  const keys = Object.keys(DASHBOARD_META);
+
+  const results = await Promise.all(keys.map((k) => probeDashboardStatus(k, nowMs, bypassCache)));
+  const dashboards = {};
+  for (let i = 0; i < keys.length; i++) {
+    dashboards[keys[i]] = results[i];
+  }
+
+  const payload = {
+    checked_at: formatBjTimestamp(nowMs),
+    checked_at_utc: new Date(nowMs).toISOString(),
+    dashboards,
+  };
+
+  return new Response(JSON.stringify(payload, null, 2), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": bypassCache ? "no-store" : "public, max-age=60",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+// ── Cron Dispatch Helpers ───────────────────────────────────────────────────
+
+function selectCronTargets(cron, scheduledTimeMs) {
+  const dt = new Date(scheduledTimeMs);
+  const utcHour = dt.getUTCHours();
+  const utcDay = dt.getUTCDay(); // 0=Sun, 1=Mon, ..., 5=Fri, 6=Sat
+  const isWeekday = utcDay >= 1 && utcDay <= 5;
+  const targets = [];
+
+  if (cron === "30 10,22 * * *") {
+    if (utcHour === 10) {
+      targets.push({ repo: "earl-etf-dashboard", workflow: "update.yml" });
+    } else if (utcHour === 22) {
+      targets.push({ repo: "us-world-economy-dashboard", workflow: "update.yml" });
+    }
+  } else if (cron === "0 15,16 * * *") {
+    if (utcHour === 15 && isWeekday) {
+      targets.push({ repo: "national-team-etf-flow", workflow: "daily-refresh.yml" });
+    } else if (utcHour === 16) {
+      targets.push({ repo: "rotation-monitor", workflow: "daily_update.yml" });
+    }
+  } else if (cron === "17 13 * * 1-5") {
+    if (utcHour === 13 && isWeekday) {
+      targets.push({ repo: "etf-lsi", workflow: "daily.yml" });
+    }
+  }
+
+  return targets;
+}
+
+async function dispatchWorkflow(repo, workflow, token) {
+  const apiUrl = `https://api.github.com/repos/${GH_OWNER}/${repo}/actions/workflows/${workflow}/dispatches`;
+  const resp = await fetch(apiUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+      "User-Agent": "invest-hub-cron",
+    },
+    body: JSON.stringify({ ref: "main" }),
+  });
+
+  if (resp.status !== 204) {
+    const body = await resp.text().catch(() => "");
+    const msg = `dispatch failed: ${GH_OWNER}/${repo}/${workflow} -> HTTP ${resp.status} ${body.slice(0, 300)}`;
+    console.error(msg);
+    throw new Error(msg);
+  }
+  console.log(`dispatch ok: ${GH_OWNER}/${repo}/${workflow} -> HTTP 204`);
+}
+
+// ── Reverse Proxy Helpers ───────────────────────────────────────────────────
 
 function rewriteLocation(loc, prefix, origin) {
   if (!loc) return loc;
@@ -680,12 +1218,43 @@ function stripFrameAncestors(csp) {
   return parts.join("; ");
 }
 
+// ── Worker Entrypoint ───────────────────────────────────────────────────────
+
 export default {
+  async scheduled(controller, env, ctx) {
+    if (!env || !env.GH_DISPATCH_TOKEN) {
+      throw new Error("Missing GH_DISPATCH_TOKEN secret in invest-hub Worker");
+    }
+    const scheduledMs = controller.scheduledTime || Date.now();
+    const targets = selectCronTargets(controller.cron, scheduledMs);
+    if (!targets.length) {
+      console.log(`cron "${controller.cron}" at ${new Date(scheduledMs).toISOString()}: no targets for this UTC slot`);
+      return;
+    }
+
+    const run = (async () => {
+      const errors = [];
+      for (const t of targets) {
+        try {
+          await dispatchWorkflow(t.repo, t.workflow, env.GH_DISPATCH_TOKEN);
+        } catch (e) {
+          errors.push(e);
+        }
+      }
+      if (errors.length) {
+        throw new Error(errors.map((e) => e.message).join("; "));
+      }
+    })();
+
+    ctx.waitUntil(run);
+    await run;
+  },
+
   async fetch(request) {
     const url = new URL(request.url);
     const { pathname, search } = url;
 
-    // Hub root & PWA assets
+    // Hub root, live freshness endpoint & PWA assets
     if (pathname === "/" || pathname === "/index.html") {
       return new Response(HUB_HTML, {
         status: 200,
@@ -694,6 +1263,9 @@ export default {
           "Cache-Control": "public, max-age=300",
         },
       });
+    }
+    if (pathname === "/_status.json") {
+      return await handleStatus(request);
     }
     if (pathname === "/manifest.json") {
       return new Response(MANIFEST_JSON, {

@@ -35,6 +35,12 @@ jobs:
           echo "GET / -> $code"
           test "$code" = "200"
 
+          st_body=$(curl -sS --max-time 30 "$BASE/_status.json")
+          st_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$BASE/_status.json")
+          echo "GET /_status.json -> $st_code"
+          test "$st_code" = "200"
+          printf '%s' "$st_body" | jq -e '.dashboards | has("etf-flow") and has("rotation") and has("earl") and has("economy") and has("etf-lsi")' >/dev/null
+
           for p in etf-flow rotation earl economy etf-lsi; do
             loc=$(curl -sS -D - -o /dev/null "$BASE/$p" | awk 'BEGIN{IGNORECASE=1}/^location:/{print $2}' | tr -d '\r')
             c301=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/$p")

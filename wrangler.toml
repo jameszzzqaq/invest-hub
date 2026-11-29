@@ -5,3 +5,10 @@ compatibility_date = "2026-01-01"
 routes = [
   { pattern = "invest.yygq.me", custom_domain = true }
 ]
+
+[triggers]
+crons = [
+  "30 10,22 * * *",
+  "0 15,16 * * *",
+  "17 13 * * 1-5",
+]
