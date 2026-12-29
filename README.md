@@ -17,6 +17,8 @@ Cloudflare Worker 统一聚合入口、子路径反向代理、定时调度中�
 | `/etf-lsi/` | `https://etf-lsi-6df.pages.dev` | ETF 持仓背离 + 美联储宏观 LSI 看板 |
 
 - 后端共享数据接口仍独立托管于 `https://stock-api.yygq.me`（`jameszzzqaq/a-stock-api`）。
+- 看板代理仅接受 `GET` 和 `HEAD`，其他方法返回 `405`。聚合页与看板仅允许同源 iframe 嵌入，代理保留上游 CSP 中的其他指令。
+- `/_status.json` 的并发探测在同一 Worker 实例内合并。手动刷新（`?nocache=1`）返回 `no-store`，刷新完成后 20 秒内复用结果。普通请求仍返回 `public, max-age=60`。
 - 访问不带末尾斜杠的前缀（如 `/etf-flow`）会自动返回 `301` 重定向至 `/etf-flow/`（保留查询参数）。
 - 上游返回的 `3xx` 相对路径重定向（例如 Cloudflare Pages Clean URLs 的 `/anchor_v2.html` -> `308 Location: /anchor_v2`）会自动改写为 `/<prefix>/...`，防止跳出子路径。
 
@@ -33,6 +35,13 @@ Cloudflare Worker 统一聚合入口、子路径反向代理、定时调度中�
 Worker Secret：`GH_DISPATCH_TOKEN`（Fine-grained PAT，具备 5 个看板仓库的 `Actions: Read and write` 权限）。
 
 ## 部署
+
+### 本地测试（Node.js 24）
+
+```bash
+node --test worker.test.mjs
+wrangler deploy --dry-run
+```
 
 ### 本地部署
 

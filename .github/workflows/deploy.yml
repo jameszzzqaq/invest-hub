@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -12,8 +15,10 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
+      - name: Worker tests
+        run: node --test worker.test.mjs
       - run: npm install -g wrangler@4
       - name: Deploy
         env:
@@ -31,9 +36,21 @@ jobs:
         run: |
           set -e
           BASE="https://invest.yygq.me"
-          code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/")
+          headers=$(mktemp)
+          check_framing() {
+            grep -Ei '^x-frame-options:[[:space:]]*SAMEORIGIN[[:space:]]*$' "$headers"
+            grep -Ei "^content-security-policy:.*frame-ancestors[[:space:]]+'self'[[:space:]]*([;,]|$)" "$headers"
+          }
+
+          code=$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' "$BASE/")
           echo "GET / -> $code"
           test "$code" = "200"
+          check_framing
+          grep -Ei '^x-content-type-options:[[:space:]]*nosniff[[:space:]]*$' "$headers"
+
+          post_code=$(curl -sS -X POST -o /dev/null -w '%{http_code}' "$BASE/earl/")
+          echo "POST /earl/ -> $post_code"
+          test "$post_code" = "405"
 
           st_body=$(curl -sS --max-time 30 "$BASE/_status.json")
           st_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$BASE/_status.json")
@@ -44,11 +61,12 @@ jobs:
           for p in etf-flow rotation earl economy etf-lsi; do
             loc=$(curl -sS -D - -o /dev/null "$BASE/$p" | awk 'BEGIN{IGNORECASE=1}/^location:/{print $2}' | tr -d '\r')
             c301=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/$p")
-            c200=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/$p/")
+            c200=$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' "$BASE/$p/")
             echo "GET /$p -> $c301 (Location: $loc) | GET /$p/ -> $c200"
             test "$c301" = "301"
             test "$loc" = "/$p/"
             test "$c200" = "200"
+            check_framing
           done
 
           anc_code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/earl/anchor_v2.html")

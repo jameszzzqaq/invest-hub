@@ -809,6 +809,13 @@ const HUB_HTML = `<!DOCTYPE html>
       return rem > 0 ? days + " 天 " + rem + " 小时前" : days + " 天前";
     }
 
+    function freshnessElement(tag, className, text) {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text) el.textContent = text;
+      return el;
+    }
+
     function renderFreshness(data) {
       const dashes = (data && data.dashboards) || {};
       let okCount = 0;
@@ -837,15 +844,17 @@ const HUB_HTML = `<!DOCTYPE html>
           const asofStr = info.asof ? " · 行情日 " + info.asof : "";
           const ageStr = formatAge(info.age_hours);
           const schedStr = info.schedule || "--";
-          box.innerHTML =
-            '<div class="freshness-top">' +
-              '<span class="status-chip ' + st + '"><span class="status-dot"></span>' + STATUS_LABELS[st] + '</span>' +
-              '<span class="freshness-age">' + ageStr + '</span>' +
-            '</div>' +
-            '<div class="freshness-sub">' +
-              '<span>更新：' + updatedStr + asofStr + '</span>' +
-              '<span>计划：' + schedStr + '</span>' +
-            '</div>';
+          const top = freshnessElement("div", "freshness-top");
+          const chip = freshnessElement("span", "status-chip " + st, STATUS_LABELS[st]);
+          chip.prepend(freshnessElement("span", "status-dot"));
+          top.append(chip, freshnessElement("span", "freshness-age", ageStr));
+
+          const sub = freshnessElement("div", "freshness-sub");
+          sub.append(
+            freshnessElement("span", "", "更新：" + updatedStr + asofStr),
+            freshnessElement("span", "", "计划：" + schedStr)
+          );
+          box.replaceChildren(top, sub);
         }
       }
 
@@ -1167,10 +1176,11 @@ async function probeDashboardStatus(key, nowMs, bypassCache) {
   return entry;
 }
 
-async function handleStatus(request) {
-  const url = new URL(request.url);
-  const bypassCache = url.searchParams.get("nocache") === "1";
-  const nowMs = Date.now();
+const REFRESH_COOLDOWN_MS = 20_000;
+let statusInFlight = null;
+let lastRefresh = null;
+
+async function probeStatus(nowMs, bypassCache) {
   const keys = Object.keys(DASHBOARD_META);
 
   const results = await Promise.all(keys.map((k) => probeDashboardStatus(k, nowMs, bypassCache)));
@@ -1185,7 +1195,30 @@ async function handleStatus(request) {
     dashboards,
   };
 
-  return new Response(JSON.stringify(payload, null, 2), {
+  return JSON.stringify(payload, null, 2);
+}
+
+// Share only serialized data within an isolate. Each caller needs its own
+// response body and Cache-Control, even when joining another request's probe.
+function statusBody(bypassCache, ctx) {
+  if (statusInFlight) return statusInFlight;
+  const nowMs = Date.now();
+  if (lastRefresh && nowMs < lastRefresh.expiresAt) return lastRefresh.body;
+
+  statusInFlight = probeStatus(nowMs, bypassCache)
+    .then(body => {
+      if (bypassCache) lastRefresh = { body, expiresAt: Date.now() + REFRESH_COOLDOWN_MS };
+      return body;
+    })
+    .finally(() => { statusInFlight = null; });
+  // Finish the shared probe even if the initiating client disconnects.
+  ctx?.waitUntil(statusInFlight);
+  return statusInFlight;
+}
+
+async function handleStatus(url, ctx) {
+  const bypassCache = url.searchParams.get("nocache") === "1";
+  return respond(await statusBody(bypassCache, ctx), {
     status: 200,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
@@ -1272,13 +1305,32 @@ function rewriteLocation(loc, prefix, origin) {
   return trimmed;
 }
 
-function stripFrameAncestors(csp) {
-  if (!csp) return csp;
-  const parts = csp
-    .split(";")
-    .map((p) => p.trim())
-    .filter((p) => p && !/^frame-ancestors\b/i.test(p));
-  return parts.join("; ");
+function sameOriginCsp(csp) {
+  // Multiple CSP headers are combined into a comma-separated list of policies.
+  return (csp || "").split(",").map(policy => {
+    const directives = policy.split(";")
+      .map(part => part.trim())
+      .filter(part => part && !/^frame-ancestors(?:\s|$)/i.test(part));
+    directives.push("frame-ancestors 'self'");
+    return directives.join("; ");
+  }).join(", ");
+}
+
+function respond(body, init, { dashboard = false } = {}) {
+  const response = new Response(body, init);
+  const headers = response.headers;
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+
+  const html = /^text\/html\b/i.test(headers.get("Content-Type") || "");
+  if (dashboard || html) {
+    headers.set("X-Frame-Options", "SAMEORIGIN");
+    headers.set("Content-Security-Policy", sameOriginCsp(headers.get("Content-Security-Policy")));
+  }
+  if (html && !dashboard) {
+    headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  }
+  return response;
 }
 
 // ── Worker Entrypoint ───────────────────────────────────────────────────────
@@ -1313,13 +1365,13 @@ export default {
     await run;
   },
 
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname, search } = url;
 
     // Hub root, live freshness endpoint & PWA assets
     if (pathname === "/" || pathname === "/index.html") {
-      return new Response(HUB_HTML, {
+      return respond(HUB_HTML, {
         status: 200,
         headers: {
           "Content-Type": "text/html; charset=utf-8",
@@ -1328,10 +1380,10 @@ export default {
       });
     }
     if (pathname === "/_status.json") {
-      return await handleStatus(request);
+      return handleStatus(url, ctx);
     }
     if (pathname === "/llms.txt") {
-      return new Response(LLMS_INDEX_TXT, {
+      return respond(LLMS_INDEX_TXT, {
         status: 200,
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
@@ -1341,7 +1393,7 @@ export default {
       });
     }
     if (pathname === "/manifest.json") {
-      return new Response(MANIFEST_JSON, {
+      return respond(MANIFEST_JSON, {
         status: 200,
         headers: {
           "Content-Type": "application/manifest+json; charset=utf-8",
@@ -1350,7 +1402,7 @@ export default {
       });
     }
     if (pathname === "/icon.svg" || pathname === "/favicon.ico") {
-      return new Response(ICON_SVG, {
+      return respond(ICON_SVG, {
         status: 200,
         headers: {
           "Content-Type": "image/svg+xml; charset=utf-8",
@@ -1361,14 +1413,21 @@ export default {
 
     // Path-based reverse proxy for the 5 dashboards
     const match = pathname.match(/^\/([a-z0-9-]+)(\/.*)?$/);
-    if (match && ROUTES[match[1]]) {
+    if (match && Object.hasOwn(ROUTES, match[1])) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return respond("Method Not Allowed", {
+          status: 405,
+          headers: { Allow: "GET, HEAD" },
+        });
+      }
+
       const prefix = match[1];
       const rest = match[2];
       const origin = ROUTES[prefix];
 
       // Exact prefix without trailing slash -> 301 to /<prefix>/ (preserving query string)
       if (!rest) {
-        return new Response(null, {
+        return respond(null, {
           status: 301,
           headers: {
             Location: `/${prefix}/${search}`,
@@ -1406,22 +1465,14 @@ export default {
         respHeaders.set("Location", rewritten);
       }
 
-      // Allow same-origin Hub iframe embedding
-      respHeaders.delete("X-Frame-Options");
-      if (respHeaders.has("Content-Security-Policy")) {
-        const cleaned = stripFrameAncestors(respHeaders.get("Content-Security-Policy"));
-        if (cleaned) respHeaders.set("Content-Security-Policy", cleaned);
-        else respHeaders.delete("Content-Security-Policy");
-      }
-
-      return new Response(upstreamResp.body, {
+      return respond(upstreamResp.body, {
         status: upstreamResp.status,
         statusText: upstreamResp.statusText,
         headers: respHeaders,
-      });
+      }, { dashboard: true });
     }
 
-    return new Response(
+    return respond(
       `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>404 · Invest Hub</title></head><body style="font-family:sans-serif;background:#0b1120;color:#f1f5f9;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h1>404</h1><p style="color:#94a3b8">页面不存在</p><p><a href="/" style="color:#38bdf8">返回投资监测看板中心</a></p></div></body></html>`,
       {
         status: 404,
