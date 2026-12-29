@@ -59,3 +59,11 @@ jobs:
           anc200=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/earl/anchor_v2")
           echo "GET /earl/anchor_v2 -> $anc200"
           test "$anc200" = "200"
+
+          llms_code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/llms.txt")
+          echo "GET /llms.txt -> $llms_code"
+          test "$llms_code" = "200"
+
+          mcp_code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/mcp/health")
+          echo "GET /mcp/health -> $mcp_code"
+          test "$mcp_code" = "200"

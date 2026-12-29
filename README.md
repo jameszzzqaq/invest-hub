@@ -6,8 +6,10 @@ Cloudflare Worker 统一聚合入口、子路径反向代理、定时调度中�
 
 | 路径 | 上游 Cloudflare Pages Origin | 说明 |
 |---|---|---|
-| `/` | Worker 内置聚合页 | 投资监测看板中心（总览卡片 + 实时新鲜度监控 + 顶部 Tab 同源 iframe 切换 + `llms.txt` 一键复制） |
+| `/` | Worker 内置聚合页 | 投资监测看板中心（总览卡片 + 实时新鲜度监控 + 顶部 Tab 同源 iframe 切换 + `llms.txt` / MCP 一键复制） |
 | `/_status.json` | Worker 实时聚合 | 5 个看板的北京时间更新时间、相对耗时与周末感知状态（`ok` / `warn` / `stale` / `unknown`） |
+| `/llms.txt` | Worker 内置索引 | 全站 AI 数据与 Remote MCP / Skills 接入索引 |
+| `/mcp` | 独立 Worker (`invest-mcp`) | Remote MCP Server（Streamable HTTP，通过 Worker Route `invest.yygq.me/mcp*` 接管，公开 4 工具 + Bearer Token 解锁实时 2 工具） |
 | `/etf-flow/` | `https://national-team-etf-flow.pages.dev` | 国家队 ETF 每日净买入卖出报表 |
 | `/rotation/` | `https://rotation-monitor-azr.pages.dev` | 创业板指 vs 红利低波轮动监控 |
 | `/earl/` | `https://earl-etf-dashboard.pages.dev` | EarlETF 图表周刊（含 `/earl/anchor_v2` 五年之锚 v2） |

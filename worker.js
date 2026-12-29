@@ -83,6 +83,43 @@ const MANIFEST_JSON = JSON.stringify({
   ]
 }, null, 2);
 
+const LLMS_INDEX_TXT = `# 投资监测看板中心 · Invest Hub AI 数据与 MCP 索引
+
+> 主站：https://invest.yygq.me/
+> 新鲜度监控：https://invest.yygq.me/_status.json
+> Remote MCP Server（Streamable HTTP）：https://invest.yygq.me/mcp
+> MCP 健康检查：https://invest.yygq.me/mcp/health
+> MCP 与投资决策 Skills 源码：https://github.com/jameszzzqaq/invest-mcp
+
+## 推荐接入方式：Remote MCP Server
+
+- **公开免鉴权（Public Tier，4 个工具）**：\`invest_status\`、\`invest_market_brief\`、\`invest_get_dashboard\`、\`invest_query_series\`（另含 Resources 与 Prompts）
+- **个人完整版（Personal Tier，Bearer Token，额外解锁 2 个实时工具）**：\`invest_cn_realtime\`、\`invest_security_lookup\`
+- Claude Code 一键接入：\`claude mcp add --transport http invest https://invest.yygq.me/mcp\`
+
+## 投资决策 Skills（jameszzzqaq/invest-mcp/skills/）
+
+- \`invest-daily-brief\`：每日跨市场盘后简报与尾部风险/危机雷达
+- \`invest-decision-review\`：估值 + 情绪/资金流 + 流动性/风险三维度交叉印证与证伪框架
+- \`invest-portfolio-advisor\`：结合本机私有持仓档案的风格暴露体检与再平衡备忘
+
+## 五大看板机器可读直连地址
+
+| 看板 | 在线页 | 轻量快照 (JSON) | 大模型摘要 (Markdown) | 全历史数据 |
+|---|---|---|---|---|
+| 国家队 ETF 资金流 | https://invest.yygq.me/etf-flow/ | https://invest.yygq.me/etf-flow/latest.json | https://invest.yygq.me/etf-flow/llms.txt | — |
+| 科技红利轮动监控 | https://invest.yygq.me/rotation/ | https://invest.yygq.me/rotation/latest.json | https://invest.yygq.me/rotation/llms.txt | — |
+| EarlETF 图表周刊 | https://invest.yygq.me/earl/ | https://invest.yygq.me/earl/latest.json | https://invest.yygq.me/earl/llms.txt | https://invest.yygq.me/earl/data.json |
+| 美股 / 世界经济温度计 | https://invest.yygq.me/economy/ | https://invest.yygq.me/economy/latest.json | https://invest.yygq.me/economy/llms.txt | https://invest.yygq.me/economy/data.json |
+| ETF 持仓背离 + 宏观 LSI | https://invest.yygq.me/etf-lsi/ | https://invest.yygq.me/etf-lsi/latest.json | https://invest.yygq.me/etf-lsi/llms.txt | https://invest.yygq.me/etf-lsi/data.json |
+
+## 使用纪律
+
+1. 先核查 \`/_status.json\` 或调用 \`invest_status\` 确认各看板数据新鲜度与最新行情日（\`asof\`）。
+2. 所有数值以接口原值为准，禁止凭记忆补数或自行重算；结论须多维度交叉印证并附带数据日。
+3. 本站仅提供公开数据聚合与个人研究工具，不构成任何投资建议。
+`;
+
 const HUB_HTML = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -610,6 +647,7 @@ const HUB_HTML = `<!DOCTYPE html>
               <div class="card-actions">
                 <button class="btn btn-primary" onclick="switchTab('rotation')">打开看板</button>
                 <a class="btn" href="/rotation/" target="_blank" rel="noopener">新窗口 ↗</a>
+                <button class="btn" data-copy="https://invest.yygq.me/rotation/llms.txt">复制 llms.txt</button>
               </div>
             </article>
 
@@ -682,12 +720,37 @@ const HUB_HTML = `<!DOCTYPE html>
                 <button class="btn" data-copy="https://invest.yygq.me/etf-lsi/llms.txt">复制 llms.txt</button>
               </div>
             </article>
+
+            <article class="card" data-card="mcp">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">AI Agent 接入 · MCP &amp; Skills</div>
+                  <div class="card-path">/mcp</div>
+                </div>
+                <span class="badge">Remote MCP · Skills</span>
+              </div>
+              <p class="card-desc">Streamable HTTP 远程 MCP 服务：免鉴权开放 5 大看板聚合与历史切片工具；Bearer Token 解锁 A 股实时行情与个股查询，配套 3 套投资决策 Skills。</p>
+              <div class="freshness-box">
+                <div class="freshness-top">
+                  <span class="status-chip ok"><span class="status-dot"></span>Public 4 工具 + Personal 2 工具</span>
+                  <span class="freshness-age">Streamable HTTP</span>
+                </div>
+                <div class="freshness-sub"><span>Endpoint：https://invest.yygq.me/mcp</span><span>Skills：invest-mcp</span></div>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-primary" data-copy="claude mcp add --transport http invest https://invest.yygq.me/mcp">复制接入命令</button>
+                <button class="btn" data-copy="https://invest.yygq.me/mcp">复制 MCP URL</button>
+                <a class="btn" href="/llms.txt" target="_blank" rel="noopener">全站 llms.txt ↗</a>
+                <a class="btn" href="https://github.com/jameszzzqaq/invest-mcp" target="_blank" rel="noopener">Skills 源码 ↗</a>
+              </div>
+            </article>
           </div>
 
           <footer class="footer">
-            <div>Cloudflare Worker Cron 精准调度 · 状态接口 <a href="/_status.json" target="_blank" rel="noopener">/_status.json</a> · 共享数据代理：<code>stock-api.yygq.me</code></div>
+            <div>Cloudflare Worker Cron 精准调度 · <a href="/_status.json" target="_blank" rel="noopener">/_status.json</a> · <a href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a> · Remote MCP：<code>/mcp</code> · 数据代理：<code>stock-api.yygq.me</code></div>
             <div>
-              源码：<a href="https://github.com/jameszzzqaq/invest-hub" target="_blank" rel="noopener">jameszzzqaq/invest-hub</a> ·
+              源码：<a href="https://github.com/jameszzzqaq/invest-hub" target="_blank" rel="noopener">invest-hub</a> /
+              <a href="https://github.com/jameszzzqaq/invest-mcp" target="_blank" rel="noopener">invest-mcp</a> ·
               致谢上游 <a href="https://github.com/wj624" target="_blank" rel="noopener">wj624</a> /
               <a href="https://github.com/wwww1998" target="_blank" rel="noopener">wwww1998</a>
             </div>
@@ -1266,6 +1329,16 @@ export default {
     }
     if (pathname === "/_status.json") {
       return await handleStatus(request);
+    }
+    if (pathname === "/llms.txt") {
+      return new Response(LLMS_INDEX_TXT, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
     }
     if (pathname === "/manifest.json") {
       return new Response(MANIFEST_JSON, {
