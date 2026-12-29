@@ -26,7 +26,7 @@ Cloudflare Worker 统一聚合入口、子路径反向代理、定时调度中�
 |---|---|---|
 | `30 10,22 * * *` | 每日 18:30 / 每日 06:30 | `jameszzzqaq/earl-etf-dashboard` (`update.yml`) / `jameszzzqaq/us-world-economy-dashboard` (`update.yml`) |
 | `0 15,16 * * *` | 工作日 23:00 / 每日 00:00 | `jameszzzqaq/national-team-etf-flow` (`daily-refresh.yml`) / `jameszzzqaq/rotation-monitor` (`daily_update.yml`) |
-| `17 13 * * 1-5` | 工作日 21:17 | `jameszzzqaq/etf-lsi` (`daily.yml`) |
+| `17 13 * * MON-FRI` | 工作日 21:17 | `jameszzzqaq/etf-lsi` (`daily.yml`) |
 
 Worker Secret：`GH_DISPATCH_TOKEN`（Fine-grained PAT，具备 5 个看板仓库的 `Actions: Read and write` 权限）。
 

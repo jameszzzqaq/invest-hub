@@ -1153,7 +1153,7 @@ function selectCronTargets(cron, scheduledTimeMs) {
     } else if (utcHour === 16) {
       targets.push({ repo: "rotation-monitor", workflow: "daily_update.yml" });
     }
-  } else if (cron === "17 13 * * 1-5") {
+  } else if (cron === "17 13 * * MON-FRI") {
     if (utcHour === 13 && isWeekday) {
       targets.push({ repo: "etf-lsi", workflow: "daily.yml" });
     }
